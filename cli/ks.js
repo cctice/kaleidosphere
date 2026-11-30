@@ -2379,6 +2379,50 @@ async function marketUpgrade(home, args) {
   return { ...result, upgraded: true, from: prior.version, to: entry.version, marketDir: resolvedBaseDir };
 }
 
+// ── 市场卸载（维护包三十三轮）─────────────────────────────────────────────
+// install/upgrade 有了，装出去的插件没有一等公民的下架动线——不想要的插件只能
+// 人肉 rm -rf home/plugins/<name>/，installed.json 的账还挂着（下次 upgrade 仍
+// 认它装着，list 联动标记也失真）。本轮补 uninstall：
+//   - 只销市场生命周期管的账：installed.json 无该条目即拒绝（bundled 插件是
+//     ks 自带件、手工塞进 home/plugins/ 的目录没有来源账——都不替人猜，宁红
+//     勿默点名指路）；
+//   - 目录+账一起销，整段持 withStateLock（与 install 同锁，卸载与安装/升级
+//     并发不互踩）；锁内重读账本，并发期间他人已卸即如实报错不二次销；
+//   - 目录已被手删而账还在的悬空态：账照销、dirMissing 如实记（崩溃/手滑
+//     残留的账下次 uninstall 即自愈）；
+//   - 不需要 --source：卸载只动本地已知态，不碰市场。
+async function marketUninstall(home, args) {
+  const name = args[2];
+  if (!name) throw new Error('usage: ks market uninstall <name>');
+  const prior = readInstalledState(home)[name];
+  if (!prior) {
+    const handPlaced = fs.existsSync(path.join(installedPluginsDirectory(home), name, 'plugin.json'));
+    const hint = handPlaced
+      ? `（home/plugins/${name}/ 在场但 installed.json 无账——bundled 或手工放置的插件不属市场生命周期，确要删请自行处理目录）`
+      : ' (installed.json has no entry; nothing to uninstall)';
+    throw new Error(`${name} is not market-installed${hint}`);
+  }
+  const dest = path.join(installedPluginsDirectory(home), name);
+  return withStateLock(home, 'installed', () => {
+    const state = readInstalledState(home); // 锁内重读：并发卸载后不二次销账
+    const entry = state[name];
+    if (!entry) throw new Error(`${name} was already uninstalled (installed.json entry gone)`);
+    const dirExisted = fs.existsSync(dest);
+    if (dirExisted) fs.rmSync(dest, { recursive: true, force: true });
+    delete state[name];
+    writeJson(installedStateFile(home), state);
+    return {
+      ok: true,
+      name,
+      version: entry.version,
+      dir: dest,
+      dirRemoved: dirExisted,
+      dirMissing: !dirExisted, // 悬空账自愈：目录先没了（手删/崩溃残留），账照销如实记
+      removedAt: new Date().toISOString()
+    };
+  });
+}
+
 // ── 转动路由（维护包四轮：多项目轮转的最短路径）───────────────────────────
 // least-recently-routed 选择 + 状态记档：反复 ks route 即在活跃项目间转动，
 // 单字符短命令形态为快捷键/别名与移动端壳复用同一入口。
@@ -2901,7 +2945,7 @@ function registryImport(home, args) {
   });
 }
 
-const USAGE = 'Usage: ks --help | ks init | ks workspace <add|list> | ks spark <configure|list|find|inspect|create|capture|append-section|check|rm|restore> | ks spark list/find --scope <scope> --tag <t> [--tag <t> AND] --limit <n> | ks spark create --title <t> [--tag <t>...] | ks spark rm --id <id> | ks spark restore --list | ks spark restore --id <trash-id> | ks project <create|register|update|list|search|tag|alias|describe|lifecycle|inspect|resolve|check|migrate|adopt|rules> | ks coordination <open|find|resume|archive> | ks chat-room <open|append|archive|split> | ks version <status|init|check|plan|apply> | ks plugin <list|check> | ks workflow <run> | ks market <list|install|upgrade> <name> --source <path|url> [--refresh] [--force] | ks registry <export|import> --file <path> [--force] | ks route [--shell] [--plan <n>] [--plan --status] | ks spark capture --source <im|mail|clipboard> --title <t> [--tag <t>...] [--text|--content-file] | ks spark capture --batch <file> [--source <im|mail>] [entries: {title, text, source?, tags?}] | ks spark capture --show-todo | ks status [--home <path>] [--json]';
+const USAGE = 'Usage: ks --help | ks init | ks workspace <add|list> | ks spark <configure|list|find|inspect|create|capture|append-section|check|rm|restore> | ks spark list/find --scope <scope> --tag <t> [--tag <t> AND] --limit <n> | ks spark create --title <t> [--tag <t>...] | ks spark rm --id <id> | ks spark restore --list | ks spark restore --id <trash-id> | ks project <create|register|update|list|search|tag|alias|describe|lifecycle|inspect|resolve|check|migrate|adopt|rules> | ks coordination <open|find|resume|archive> | ks chat-room <open|append|archive|split> | ks version <status|init|check|plan|apply> | ks plugin <list|check> | ks workflow <run> | ks market <list|install|upgrade|uninstall> <name> --source <path|url> [--refresh] [--force] | ks registry <export|import> --file <path> [--force] | ks route [--shell] [--plan <n>] [--plan --status] | ks spark capture --source <im|mail|clipboard> --title <t> [--tag <t>...] [--text|--content-file] | ks spark capture --batch <file> [--source <im|mail>] [entries: {title, text, source?, tags?}] | ks spark capture --show-todo | ks status [--home <path>] [--json]';
 
 function main() {
   const args = process.argv.slice(2);
@@ -3178,8 +3222,8 @@ function main() {
     return;
   }
 
-  if (command === 'market' && (args[1] === 'list' || args[1] === 'install' || args[1] === 'upgrade')) {
-    const handler = args[1] === 'list' ? marketList : args[1] === 'install' ? marketInstall : marketUpgrade;
+  if (command === 'market' && (args[1] === 'list' || args[1] === 'install' || args[1] === 'upgrade' || args[1] === 'uninstall')) {
+    const handler = args[1] === 'list' ? marketList : args[1] === 'install' ? marketInstall : args[1] === 'uninstall' ? marketUninstall : marketUpgrade;
     handler(home, args).then(
       (result) => printResult({ ok: true, ...result }, true),
       (error) => {
