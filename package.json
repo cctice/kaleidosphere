@@ -10,16 +10,19 @@
   },
   "scripts": {
     "test": "node --test",
+    "mcp": "node mcp/server.js",
     "pack:cli": "npm pack --pack-destination outputs/npm",
     "release:codex": "node scripts/release-codex.js",
     "release:marketplace": "node scripts/release-codex.js"
   },
   "files": [
     "cli/",
+    "mcp/",
     "README.md",
     "README_CN.md"
   ],
   "bin": {
-    "ks": "cli/ks.js"
+    "ks": "cli/ks.js",
+    "ks-mcp": "mcp/server.js"
   }
 }

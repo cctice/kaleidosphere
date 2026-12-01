@@ -134,7 +134,7 @@ KaleidoSphere
 ├── cli/                  ks CLI
 ├── skills/               KS source capabilities
 ├── plugins/              Bundled provider plugins (AFK workflow engine)
-├── mcp/                  Future service integrations
+├── mcp/                  Zero-dependency MCP stdio server (`ks-mcp`)
 ├── docs/                 Design and maintenance documentation
 ├── outputs/              Local ignored build cache
 └── $KS_HOME              User-level registry and recoverable state
@@ -181,5 +181,30 @@ capabilities are found, AFK delivers the workflow.
 See the [AFK README](plugins/afk/README.md) for usage, and
 [the KS CLI comparison note](docs/design/20261020-ks-cli-comparison.md) for the
 porting decision record.
+
+## MCP Server (Zero-Dependency)
+
+KaleidoSphere ships a zero-dependency stdio **MCP Server** (`mcp/server.js`, bin `ks-mcp`)
+that exposes your sparks knowledge base and registered project overview to any MCP client
+(**Claude Desktop**, **Cursor**, **ZCode**, etc.) with zero external npm dependencies.
+Every tool delegates directly to `cli/ks.js` as a single source of truth (same `withStateLock`,
+CJK slugs, tag/scope/limit rules, and `.trash` archival/restore).
+
+Minimal MCP client config:
+
+```json
+{
+  "mcpServers": {
+    "kaleidosphere": {
+      "command": "node",
+      "args": ["/path/to/kaleidosphere/mcp/server.js"]
+    }
+  }
+}
+```
+
+Tools exposed: `ks_spark_list`, `ks_spark_find`, `ks_spark_create`, `ks_spark_rm`,
+`ks_spark_restore`, and `ks_project_list`. See [MCP Server README](mcp/README.md) for
+Claude Desktop / Cursor / ZCode configs and full parameter reference.
 
 [中文文档](README_CN.md)

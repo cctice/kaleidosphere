@@ -114,7 +114,7 @@ KaleidoSphere
 ├── cli/                  ks CLI
 ├── skills/               KS 能力开发源
 ├── plugins/              内置 provider 插件（AFK 工作流引擎）
-├── mcp/                  未来服务集成
+├── mcp/                  零依赖 MCP stdio 服务（`ks-mcp`）
 ├── docs/                 设计与维护文档
 ├── outputs/              本地忽略的构建缓存
 └── $KS_HOME              用户级注册表与可恢复状态
@@ -157,5 +157,29 @@ KaleidoSphere 将 **AFK — AI Flow Kit** 作为工作流引擎 provider 内置�
 
 用法与技能表见 [AFK README](plugins/afk/README.md)；本次移植的 ks CLI 对比决策
 见[对比说明](docs/design/20261020-ks-cli-comparison.md)。
+
+## MCP 服务（零依赖）
+
+KaleidoSphere 内置零 npm 依赖的 stdio **MCP Server**（`mcp/server.js`，可执行入口 `ks-mcp`），
+支持 Claude Desktop / Cursor / ZCode 等任意 MCP 客户端直接检索与管理 sparks 知识库及项目列表。
+全部工具直接复用 `cli/ks.js` 单一真源（同锁 `withStateLock`、CJK slug、tags/scope/limit 校验、
+`.trash` 安全归档与不覆盖恢复）。
+
+最小客户端配置示例：
+
+```json
+{
+  "mcpServers": {
+    "kaleidosphere": {
+      "command": "node",
+      "args": ["/path/to/kaleidosphere/mcp/server.js"]
+    }
+  }
+}
+```
+
+暴露 6 个工具：`ks_spark_list`、`ks_spark_find`、`ks_spark_create`、`ks_spark_rm`、
+`ks_spark_restore`、`ks_project_list`。完整配置（Claude Desktop / Cursor / ZCode）与参数一览见
+[MCP 服务说明](mcp/README.md)。
 
 [English](README.md)

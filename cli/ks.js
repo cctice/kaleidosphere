@@ -15,6 +15,16 @@ const LOCAL_GIT_COMMIT_IDENTITY = {
 };
 const PROJECT_LIFECYCLES = new Set(['active', 'paused', 'archived']);
 
+function resolveHomePath(homeOverride) {
+  if (homeOverride !== undefined && homeOverride !== null) {
+    if (typeof homeOverride !== 'string' || !homeOverride.trim()) {
+      throw new Error('home must be a non-empty directory path');
+    }
+    return path.resolve(homeOverride);
+  }
+  return path.resolve(process.env.KS_HOME || path.join(os.homedir(), '.ks'));
+}
+
 function resolveKsHome(args) {
   const homeIndex = args.indexOf('--home');
   if (homeIndex !== -1) {
@@ -25,7 +35,7 @@ function resolveKsHome(args) {
     return path.resolve(configuredHome);
   }
 
-  return path.resolve(process.env.KS_HOME || path.join(os.homedir(), '.ks'));
+  return resolveHomePath();
 }
 
 function writeJsonIfMissing(filePath, value) {
@@ -310,18 +320,58 @@ function applySparkFilter(sparks, filter) {
   return { rows, totalSparks, truncated };
 }
 
-function findSparks(home, args) {
-  // 十八轮：多词 AND 检索 + 命中上下文/对账面——此前单串 substring，
-  // "网络 代理" 这类两词查询一个都命不中；返回面只有过滤列表没有命中账。
-  // 二十二轮：--scope 先滤后扫（scannedSparks 反映 scope 过滤后的扫描面）、
-  // --limit 封顶匹配结果（truncated 随行）——大库不把无关 scope 翻一遍。
-  // 二十三轮：--tag 与 --scope 同款先滤后扫（scannedSparks 反映 scope+tag
-  // 过滤后的扫描面；复用 applySparkFilter 同一谓词，AND 语义单一真源）。
-  const raw = option(args, '--query', true);
+function normalizeSparkFilter(input = {}) {
+  const { scope: rawScope, limit: rawLimit, tags: rawTags } = input || {};
+  let scope;
+  if (rawScope !== undefined && rawScope !== null) {
+    if (typeof rawScope !== 'string' || !rawScope.trim()) {
+      throw new Error('--scope must be a non-empty string');
+    }
+    scope = rawScope;
+  }
+  let limit = null;
+  if (rawLimit !== undefined && rawLimit !== null) {
+    if (typeof rawLimit === 'boolean' || (typeof rawLimit === 'string' && !rawLimit.trim())) {
+      throw new Error('--limit must be a positive integer');
+    }
+    limit = Number(rawLimit);
+    if (!Number.isInteger(limit) || limit < 1) throw new Error('--limit must be a positive integer');
+  }
+  let tags = [];
+  if (rawTags !== undefined && rawTags !== null) {
+    const tagList = Array.isArray(rawTags) ? rawTags : [rawTags];
+    for (const item of tagList) {
+      if (typeof item !== 'string') throw new Error('--tag must be a string');
+      const trimmed = item.trim();
+      if (!trimmed) throw new Error('--tag must not be empty');
+      if (!tags.includes(trimmed)) tags.push(trimmed);
+    }
+  }
+  return { scope, limit, tags };
+}
+
+function listSparksWithFilter(home, filter = {}) {
+  const normalized = normalizeSparkFilter(filter);
+  const base = listSparks(home);
+  const filtered = applySparkFilter(base.sparks, normalized);
+  return {
+    directory: base.directory,
+    scope: normalized.scope ?? null,
+    tags: normalized.tags.length > 0 ? normalized.tags : null,
+    totalSparks: filtered.totalSparks,
+    truncated: filtered.truncated,
+    sparks: filtered.rows,
+  };
+}
+
+function findSparksWithQuery(home, raw, filter = {}) {
+  if (typeof raw !== 'string' || !raw.trim()) {
+    throw new Error('--query must not be empty');
+  }
   const terms = raw.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  const filter = parseSparkFilter(args);
+  const normalized = normalizeSparkFilter(filter);
   const result = listSparks(home);
-  const scoped = applySparkFilter(result.sparks, { scope: filter.scope, tags: filter.tags, limit: null }).rows;
+  const scoped = applySparkFilter(result.sparks, { scope: normalized.scope, tags: normalized.tags, limit: null }).rows;
   const sparks = [];
   for (const spark of scoped) {
     const content = fs.readFileSync(spark.path, 'utf8').toLocaleLowerCase();
@@ -339,18 +389,30 @@ function findSparks(home, args) {
     sparks.push({ ...spark, snippet });
   }
   // scoped 已过 scope/tag 滤，这里只做 --limit 封顶（再过一遍滤是恒等，不重复算）
-  const limited = applySparkFilter(sparks, { scope: undefined, tags: [], limit: filter.limit });
+  const limited = applySparkFilter(sparks, { scope: undefined, tags: [], limit: normalized.limit });
   return {
     ...result,
     query: raw,
-    scope: filter.scope ?? null,
-    tags: filter.tags.length > 0 ? filter.tags : null,
+    scope: normalized.scope ?? null,
+    tags: normalized.tags.length > 0 ? normalized.tags : null,
     scannedSparks: scoped.length,
     matchedSparks: sparks.length,
     totalSparks: limited.totalSparks,
     truncated: limited.truncated,
     sparks: limited.rows,
   };
+}
+
+function findSparks(home, args) {
+  // 十八轮：多词 AND 检索 + 命中上下文/对账面——此前单串 substring，
+  // "网络 代理" 这类两词查询一个都命不中；返回面只有过滤列表没有命中账。
+  // 二十二轮：--scope 先滤后扫（scannedSparks 反映 scope 过滤后的扫描面）、
+  // --limit 封顶匹配结果（truncated 随行）——大库不把无关 scope 翻一遍。
+  // 二十三轮：--tag 与 --scope 同款先滤后扫（scannedSparks 反映 scope+tag
+  // 过滤后的扫描面；复用 applySparkFilter 同一谓词，AND 语义单一真源）。
+  const raw = option(args, '--query', true);
+  const filter = parseSparkFilter(args);
+  return findSparksWithQuery(home, raw, filter);
 }
 
 function inspectSpark(home, args) {
@@ -405,20 +467,54 @@ function validateSparkTagList(value) {
   return tags;
 }
 
+function createSparkRecord(home, { title: rawTitle, body: rawBody, scope: rawScope, tags: rawTags } = {}) {
+  if (typeof rawTitle !== 'string' || !rawTitle.trim()) {
+    throw new Error('--title must not be empty');
+  }
+  const title = rawTitle.trim();
+  if (/[\r\n]/.test(title)) {
+    throw new Error('title must be a single line');
+  }
+  let scope = 'global';
+  if (rawScope !== undefined && rawScope !== null) {
+    if (typeof rawScope !== 'string' || !rawScope.trim()) {
+      throw new Error('scope must be a non-empty string');
+    }
+    scope = rawScope.trim();
+    if (/[\r\n]/.test(scope)) {
+      throw new Error('scope must be a single line');
+    }
+  }
+  let body = '';
+  if (rawBody !== undefined && rawBody !== null) {
+    if (typeof rawBody !== 'string') {
+      throw new Error('body must be a string');
+    }
+    body = rawBody.trim() ? rawBody.replace(/\s+$/, '') : '';
+  }
+  const tags = validateSparkTagList(rawTags);
+  return withStateLock(home, 'sparks', () => {
+    const directory = sparkDirectory(home);
+    fs.mkdirSync(directory, { recursive: true });
+    const filePath = path.join(directory, `${sparkSlug(title)}.md`);
+    if (fs.existsSync(filePath)) throw new Error(`spark already exists: ${filePath}`);
+    const date = new Date().toISOString().slice(0, 10);
+    // 无 --tag 不落 tags 行——与旧火花同款 frontmatter（不留空账字段）
+    const frontMatter = [`title: ${title}`, `date: ${date}`, `scope: ${scope}`];
+    if (tags.length > 0) frontMatter.push(`tags: [${tags.join(', ')}]`);
+    const bodyBlock = body ? `\n${body}\n` : '';
+    fs.writeFileSync(filePath, `---\n${frontMatter.join('\n')}\n---\n\n# ${title}\n${bodyBlock}`);
+    return { directory, spark: requireSpark(home, sparkId(filePath)).spark };
+  });
+}
+
 function createSpark(home, args) {
   const title = option(args, '--title', true).trim();
   if (!title) throw new Error('--title must not be empty');
   const tags = collectSparkTagInput(args);
-  const directory = sparkDirectory(home);
-  fs.mkdirSync(directory, { recursive: true });
-  const filePath = path.join(directory, `${sparkSlug(title)}.md`);
-  if (fs.existsSync(filePath)) throw new Error(`spark already exists: ${filePath}`);
-  const date = new Date().toISOString().slice(0, 10);
-  // 无 --tag 不落 tags 行——与旧火花同款 frontmatter（不留空账字段）
-  const frontMatter = [`title: ${title}`, `date: ${date}`, 'scope: global'];
-  if (tags.length > 0) frontMatter.push(`tags: [${tags.join(', ')}]`);
-  fs.writeFileSync(filePath, `---\n${frontMatter.join('\n')}\n---\n\n# ${title}\n`);
-  return { directory, spark: requireSpark(home, sparkId(filePath)).spark };
+  const scope = option(args, '--scope');
+  const body = option(args, '--text');
+  return createSparkRecord(home, { title, tags, scope, body });
 }
 
 function markdownHeadingFrom(content) {
@@ -463,10 +559,13 @@ function checkSpark(home, args) {
 // <sparks>/.trash/<name>-<UTC 时间戳>.md（list/find 天然不再见，误删可手工找回）；
 // 整段挂 withStateLock 与 capture 同款——rm 与 create 并发不互踩（rename 与
 // existsSync 竞争窗口锁内归一）。同标题火花 rm 后可重建（trash 不挡名）。
-function removeSpark(home, args) {
-  const id = option(args, '--id', true);
+function removeSparkById(home, id) {
+  if (typeof id !== 'string' || !id.trim()) {
+    throw new Error('--id requires a value');
+  }
+  const sparkTargetId = id.trim();
   return withStateLock(home, 'sparks', () => {
-    const { directory, spark } = requireSpark(home, id);
+    const { directory, spark } = requireSpark(home, sparkTargetId);
     const trashDir = path.join(directory, '.trash');
     fs.mkdirSync(trashDir, { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -474,6 +573,10 @@ function removeSpark(home, args) {
     fs.renameSync(spark.path, trashPath);
     return { directory, removed: { id: spark.id, title: spark.title, path: spark.path }, trashPath };
   });
+}
+
+function removeSpark(home, args) {
+  return removeSparkById(home, option(args, '--id', true));
 }
 
 // ── 回收站恢复面（维护包二十五轮）─────────────────────────────────────────
@@ -505,11 +608,17 @@ function listTrashedSparks(home) {
   return { directory, trashDir, count: items.length, items };
 }
 
-function restoreSpark(home, args) {
-  if (option(args, '--list')) {
+function restoreSparkEntry(home, { list = false, id: rawId } = {}) {
+  if (list) {
     return listTrashedSparks(home);
   }
-  const id = option(args, '--id', true);
+  if (typeof rawId !== 'string' || !rawId.trim()) {
+    throw new Error('--id requires a value (or pass list: true to list trash)');
+  }
+  const id = rawId.trim();
+  if (id.includes('/') || id.includes('\\') || id === '.' || id === '..' || id.includes('..')) {
+    throw new Error(`invalid trash entry id: ${id}`);
+  }
   return withStateLock(home, 'sparks', () => {
     const directory = sparkDirectory(home);
     const trashDir = path.join(directory, '.trash');
@@ -529,6 +638,13 @@ function restoreSpark(home, args) {
       note: 'restored from .trash — run ks spark list to see it back',
     };
   });
+}
+
+function restoreSpark(home, args) {
+  if (args.includes('--list')) {
+    return restoreSparkEntry(home, { list: true });
+  }
+  return restoreSparkEntry(home, { id: option(args, '--id', true) });
 }
 
 function runGit(cwd, args) {
@@ -812,18 +928,34 @@ function registerProject(home, args) {
   return project;
 }
 
-function listProjects(home, args = []) {
+function listProjectsFiltered(home, { tags: rawTags, lifecycle } = {}) {
   const registryFile = path.join(home, 'registry', 'projects.json');
   if (!fs.existsSync(registryFile)) {
     throw new Error('registry is not initialized; run ks init first');
   }
-  const tags = options(args, '--tag').map(validateProjectTag);
-  const lifecycle = option(args, '--lifecycle');
-  if (lifecycle !== undefined) validateProjectLifecycle(lifecycle);
+  let tags = [];
+  if (rawTags !== undefined && rawTags !== null) {
+    const list = Array.isArray(rawTags) ? rawTags : [rawTags];
+    for (const item of list) {
+      if (typeof item !== 'string') throw new Error('project tags must be strings');
+      tags.push(validateProjectTag(item));
+    }
+  }
+  if (lifecycle !== undefined && lifecycle !== null) {
+    if (typeof lifecycle !== 'string') throw new Error('lifecycle must be a string');
+    validateProjectLifecycle(lifecycle);
+  }
   return readJson(registryFile).projects
     .map(normalizeProject)
     .filter((project) => tags.every((tag) => project.tags.includes(tag)))
-    .filter((project) => lifecycle === undefined || project.lifecycle === lifecycle);
+    .filter((project) => lifecycle === undefined || lifecycle === null || project.lifecycle === lifecycle);
+}
+
+function listProjects(home, args = []) {
+  return listProjectsFiltered(home, {
+    tags: options(args, '--tag'),
+    lifecycle: option(args, '--lifecycle'),
+  });
 }
 
 function projectTag(home, args, action) {
@@ -2985,9 +3117,7 @@ function main() {
     // 过滤面（二十二轮）：--scope 精确取子集、--limit 封顶——对账面（totalSparks/truncated）随行不省略
     // 二十三轮：--tag 按 frontmatter tags 过滤（可多次取 AND，见 parseSparkTags 头注）
     const filter = parseSparkFilter(args);
-    const base = listSparks(home);
-    const filtered = applySparkFilter(base.sparks, filter);
-    printResult({ ok: true, directory: base.directory, scope: filter.scope ?? null, tags: filter.tags.length > 0 ? filter.tags : null, totalSparks: filtered.totalSparks, truncated: filtered.truncated, sparks: filtered.rows }, true);
+    printResult({ ok: true, ...listSparksWithFilter(home, filter) }, true);
     return;
   }
 
@@ -3295,9 +3425,26 @@ function main() {
   throw new Error(USAGE);
 }
 
-try {
-  main();
-} catch (error) {
-  process.stderr.write(`ks: ${error.message}\n`);
-  process.exitCode = 1;
+if (require.main === module) {
+  try {
+    main();
+  } catch (error) {
+    process.stderr.write(`ks: ${error.message}\n`);
+    process.exitCode = 1;
+  }
 }
+
+module.exports = {
+  PACKAGE_VERSION,
+  resolveHomePath,
+  listSparks,
+  listSparksWithFilter,
+  findSparksWithQuery,
+  createSparkRecord,
+  removeSparkById,
+  listTrashedSparks,
+  restoreSparkEntry,
+  listProjectsFiltered,
+  validateSparkTagList,
+  withStateLock,
+};
