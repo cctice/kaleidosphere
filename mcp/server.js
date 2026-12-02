@@ -14,6 +14,7 @@ const {
   createSparkRecord,
   removeSparkById,
   restoreSparkEntry,
+  inspectSparkById,
   listProjectsFiltered,
 } = require('../cli/ks.js');
 
@@ -131,6 +132,27 @@ const TOOLS = [
           type: 'array',
           items: { type: 'string' },
           description: 'Optional frontmatter tags (deduplicated; rejects commas, brackets, quotes, and line breaks).',
+        },
+        home: {
+          type: 'string',
+          description: 'Optional KS_HOME directory override (defaults to KS_HOME env or ~/.ks).',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'ks_spark_inspect',
+    description:
+      'Read one spark in full by ID: frontmatter metadata (title/scope/tags), file path, and the complete Markdown body content. Read-only.',
+    inputSchema: {
+      type: 'object',
+      required: ['id'],
+      properties: {
+        id: {
+          type: 'string',
+          minLength: 1,
+          description: 'Spark ID (e.g. spk_...) obtained from ks_spark_list / ks_spark_find.',
         },
         home: {
           type: 'string',
@@ -296,6 +318,12 @@ function executeTool(name, rawArgs, defaultHome) {
         scope: args.scope,
         tags: args.tags,
       });
+    }
+
+    case 'ks_spark_inspect': {
+      assertAllowedKeys(args, new Set(['id', 'home']));
+      const home = resolveToolHome(args, defaultHome);
+      return inspectSparkById(home, args.id);
     }
 
     case 'ks_spark_rm': {

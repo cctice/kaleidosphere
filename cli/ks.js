@@ -416,7 +416,13 @@ function findSparks(home, args) {
 }
 
 function inspectSpark(home, args) {
-  const { directory, spark } = requireSpark(home, option(args, '--id', true));
+  return inspectSparkById(home, option(args, '--id', true));
+}
+
+// 三十五轮：MCP inspect 工具的单一直通入口（CLI inspect 同款真源）——
+// MCP 消费方此前只能 list/find（标题+摘要），读不到火花正文全文。
+function inspectSparkById(home, id) {
+  const { directory, spark } = requireSpark(home, id);
   return { directory, spark, content: fs.readFileSync(spark.path, 'utf8') };
 }
 
@@ -3444,6 +3450,7 @@ module.exports = {
   removeSparkById,
   listTrashedSparks,
   restoreSparkEntry,
+  inspectSparkById,
   listProjectsFiltered,
   validateSparkTagList,
   withStateLock,

@@ -131,7 +131,7 @@ function parseToolPayload(rpcResponse) {
   };
 }
 
-test('MCP stdio handshake: initialize, silent notifications/initialized, ping, tools/list (6 tools), EOF exit 0', async () => {
+test('MCP stdio handshake: initialize, silent notifications/initialized, ping, tools/list (7 tools), EOF exit 0', async () => {
   const client = createNdjsonClient();
   try {
     const init = await client.request({
@@ -160,13 +160,14 @@ test('MCP stdio handshake: initialize, silent notifications/initialized, ping, t
     const listed = await client.request({ jsonrpc: '2.0', id: 3, method: 'tools/list' });
     assert.equal(listed.id, 3);
     const tools = listed.result.tools;
-    assert.equal(tools.length, 6);
+    assert.equal(tools.length, 7);
     assert.deepEqual(
       tools.map((t) => t.name),
       [
         'ks_spark_list',
         'ks_spark_find',
         'ks_spark_create',
+        'ks_spark_inspect',
         'ks_spark_rm',
         'ks_spark_restore',
         'ks_project_list',
@@ -181,6 +182,7 @@ test('MCP stdio handshake: initialize, silent notifications/initialized, ping, t
     const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
     assert.deepEqual(byName.ks_spark_find.inputSchema.required, ['query']);
     assert.deepEqual(byName.ks_spark_create.inputSchema.required, ['title']);
+    assert.deepEqual(byName.ks_spark_inspect.inputSchema.required, ['id']);
     assert.deepEqual(byName.ks_spark_rm.inputSchema.required, ['id']);
   } finally {
     const exit = await client.close();
@@ -377,6 +379,108 @@ test('MCP sparks full lifecycle: create -> list -> find -> tag/scope/limit -> rm
     const exit = await client.close();
     assert.equal(exit.code, 0);
     rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('MCP ks_spark_inspect reads one spark in full: metadata + complete body content (read-only)', async () => {
+  const { home, sparks } = setupTempHome('ks-mcp-inspect-');
+  const client = createNdjsonClient();
+  try {
+    // 1. Create two sparks: CJK body + multi-line content, and a plain one
+    const created1 = parseToolPayload(
+      await client.request({
+        jsonrpc: '2.0',
+        id: 20,
+        method: 'tools/call',
+        params: {
+          name: 'ks_spark_create',
+          arguments: {
+            home,
+            title: '全局知识库·硬件与端口',
+            body: 'MacBook Pro M4 外接坞端口清单：\n- 雷雳 4 ×3\n- HDMI 2.1\n- SD 卡槽',
+            tags: ['硬件'],
+          },
+        },
+      }),
+    );
+    assert.equal(created1.isError, false);
+    const created2 = parseToolPayload(
+      await client.request({
+        jsonrpc: '2.0',
+        id: 21,
+        method: 'tools/call',
+        params: {
+          name: 'ks_spark_create',
+          arguments: { home, title: '第二条火花', body: '别看我。' },
+        },
+      }),
+    );
+    assert.equal(created2.isError, false);
+
+    // 2. Inspect the first spark: full content roundtrip (multi-line body intact)
+    const inspected = parseToolPayload(
+      await client.request({
+        jsonrpc: '2.0',
+        id: 22,
+        method: 'tools/call',
+        params: { name: 'ks_spark_inspect', arguments: { home, id: created1.data.spark.id } },
+      }),
+    );
+    assert.equal(inspected.isError, false);
+    assert.equal(inspected.data.spark.id, created1.data.spark.id);
+    assert.equal(inspected.data.spark.title, '全局知识库·硬件与端口');
+    assert.equal(inspected.data.spark.scope, 'global');
+    assert.deepEqual(inspected.data.spark.tags, ['硬件']);
+    assert.ok(inspected.data.spark.path.startsWith(sparks), 'spark path under managed sparks dir');
+    const diskContent = readFileSync(created1.data.spark.path, 'utf8');
+    assert.equal(inspected.data.content, diskContent, 'content is the exact on-disk file');
+    assert.match(inspected.data.content, /雷雳 4 ×3/);
+    assert.match(inspected.data.content, /- HDMI 2\.1/);
+
+    // 3. Inspect is read-only: repeat calls never mutate the store
+    const before = runKs(['spark', 'list', '--home', home, '--json']).stdout;
+    for (let i = 0; i < 3; i += 1) {
+      const again = parseToolPayload(
+        await client.request({
+          jsonrpc: '2.0',
+          id: 23 + i,
+          method: 'tools/call',
+          params: { name: 'ks_spark_inspect', arguments: { home, id: created2.data.spark.id } },
+        }),
+      );
+      assert.equal(again.isError, false);
+      assert.match(again.data.content, /别看我。/);
+    }
+    const after = runKs(['spark', 'list', '--home', home, '--json']).stdout;
+    assert.equal(before, after, 'inspect must not mutate spark state');
+
+    // 4. Unknown id -> structured isError (no crash), CLI parity error message
+    const missing = parseToolPayload(
+      await client.request({
+        jsonrpc: '2.0',
+        id: 30,
+        method: 'tools/call',
+        params: { name: 'ks_spark_inspect', arguments: { home, id: 'spk_does_not_exist' } },
+      }),
+    );
+    assert.equal(missing.isError, true);
+    assert.match(missing.data.error, /spark does not exist: spk_does_not_exist/);
+
+    // 5. Unknown argument key rejected (assertAllowedKeys guard parity)
+    const badArgs = parseToolPayload(
+      await client.request({
+        jsonrpc: '2.0',
+        id: 31,
+        method: 'tools/call',
+        params: { name: 'ks_spark_inspect', arguments: { home, id: created1.data.spark.id, fuzzy: true } },
+      }),
+    );
+    assert.equal(badArgs.isError, true);
+    assert.match(badArgs.data.error, /unknown argument: fuzzy/);
+  } finally {
+    const exit = await client.close();
+    assert.equal(exit.code, 0, `expected exit 0 on EOF, got ${exit.code}, stderr=${exit.stderr}`);
+    assert.equal(exit.stderr, '');
   }
 });
 

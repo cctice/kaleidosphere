@@ -203,8 +203,8 @@ Minimal MCP client config:
 }
 ```
 
-Tools exposed: `ks_spark_list`, `ks_spark_find`, `ks_spark_create`, `ks_spark_rm`,
-`ks_spark_restore`, and `ks_project_list`. See [MCP Server README](mcp/README.md) for
+Tools exposed: `ks_spark_list`, `ks_spark_find`, `ks_spark_create`, `ks_spark_inspect`,
+`ks_spark_rm`, `ks_spark_restore`, and `ks_project_list`. See [MCP Server README](mcp/README.md) for
 Claude Desktop / Cursor / ZCode configs and full parameter reference.
 
 [中文文档](README_CN.md)

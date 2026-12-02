@@ -57,13 +57,14 @@ Replace `/path/to/kaleidosphere` with your local repository path (or use `"comma
 
 You can also pass a default home directory on the command line: `node mcp/server.js --home /path/to/ks-home`. Every tool also accepts an optional per-call `home` parameter.
 
-## Exposed Tools (6)
+## Exposed Tools (7)
 
 | Tool | Read/Write | Parameters | Description |
 | --- | --- | --- | --- |
 | `ks_spark_list` | Read | `scope?`, `tag?`, `tags?`, `limit?`, `home?` | List sparks with optional exact `scope`, `tag`/`tags` (AND semantics), and `limit`; returns `totalSparks` and `truncated` accounting. |
 | `ks_spark_find` | Read | `query`, `scope?`, `tag?`, `tags?`, `limit?`, `home?` | Multi-term AND search across title, path, and body; pre-filters by `scope`/`tags`, returns `snippet` plus `scannedSparks`/`matchedSparks` accounting. |
 | `ks_spark_create` | Write | `title`, `body?` / `content?`, `scope?`, `tags?`, `home?` | Create a new spark Markdown file under `withStateLock` with CLI-identical Unicode/CJK slug and tag validation. |
+| `ks_spark_inspect` | Read | `id`, `home?` | Read one spark in full by ID: frontmatter metadata (title/scope/tags), file path, and the complete Markdown body content. |
 | `ks_spark_rm` | Write | `id`, `home?` | Safely archive a spark by ID into `<sparks>/.trash/` (never permanently deletes). |
 | `ks_spark_restore` | Read/Write | `list?`, `id?`, `home?` | List `.trash` entries (`list: true`) or restore a trash entry by `id` without overwriting active sparks. |
 | `ks_project_list` | Read | `tag?`, `tags?`, `lifecycle?`, `home?` | Read-only overview of registered projects, optionally filtered by tag(s) and lifecycle (`active` / `paused` / `archived`). |

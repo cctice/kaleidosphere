@@ -178,8 +178,8 @@ KaleidoSphere 内置零 npm 依赖的 stdio **MCP Server**（`mcp/server.js`，�
 }
 ```
 
-暴露 6 个工具：`ks_spark_list`、`ks_spark_find`、`ks_spark_create`、`ks_spark_rm`、
-`ks_spark_restore`、`ks_project_list`。完整配置（Claude Desktop / Cursor / ZCode）与参数一览见
+暴露 7 个工具：`ks_spark_list`、`ks_spark_find`、`ks_spark_create`、`ks_spark_inspect`、
+`ks_spark_rm`、`ks_spark_restore`、`ks_project_list`。完整配置（Claude Desktop / Cursor / ZCode）与参数一览见
 [MCP 服务说明](mcp/README.md)。
 
 [English](README.md)
